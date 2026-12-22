@@ -1,103 +1,57 @@
 # nokic
 
-nokic: point it at your Dockerfiles, get a list of label scan findings, nothing more.
+Shell history deduplication tool: nokic cleans a bash or zsh history file while keeping the newest occurrence of every command.
 
-nokic - label scan for Dockerfiles, in Python
+## Why bother
 
+Reverse search is only as good as the list behind it. After a year, half of it is `ls`, `cd ..` and the same failed build typed nine times. The built in ignore options help from today onward but do not clean what is already there.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about label scan
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/gomyx/nokic/releases) and [wiki](https://github.com/gomyx/nokic/wiki)
-
-## Getting it
+## Usage
 
 ```sh
-pip install git+https://github.com/gomyx/nokic
+nokic ~/.zsh_history --dry-run
+nokic ~/.bash_history --drop '^(ls|pwd|clear)$'
+nokic --merge ~/laptop_history ~/.zsh_history
 ```
 
-Single file, standard library only. Works on Python 3.10 or newer.
+A timestamped backup is written before anything changes.
 
-## Running it
+## Formats it understands
 
-```sh
-python -m nokic sample.docker
-```
+The zsh extended format stores a start time and duration before each command, and bash can store a comment line with the epoch. Both are preserved, and multi line commands stay joined. zsh also encodes some non ASCII bytes with a meta character; nokic decodes it for matching and writes it back unchanged, a detail that naive scripts get wrong and that turns accented filenames into garbage.
 
-From code:
+## What counts as a duplicate
 
-```python
-from main import run
+By default, lines that differ only in trailing whitespace are the same. `--collapse` also treats runs of spaces as one, except inside quotes. Case is never folded, since `-r` and `-R` are different requests.
 
-code = run(["--fail-fast", "sample.docker"])
-raise SystemExit(code)
-```
+## Secrets
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+`--scrub` removes commands that appear to carry credentials, such as an `Authorization` header passed to curl or a password flag with a value. The dry run lists matches with the secret part masked. This is a convenience and not an audit; anything that was typed should be assumed to have been readable and rotated if it mattered.
 
-## Flags
+## Concurrency
 
-| Option | Effect |
-|---|---|
-| `--fail-fast` | stop at the first finding |
-| `--format ndjson` | one JSON object per finding |
-| `-` | read from stdin |
-| `--silent` | suppress output; rely on the exit code |
+Running shells hold their own copy of history and may overwrite the cleaned file on exit. nokic takes the same lock that zsh uses and warns if other interactive shells are open. The safest moment is right after closing the other terminals.
 
-## Motivation
+## Summary and status
 
-Background. ADD auto-extracts local tar archives while COPY does not. On top of that, each RUN line creates a layer, so cleanup in a later line does not shrink the image.
+It prints how many entries were read, kept and dropped, grouped by reason. Exit status is 0 after a successful rewrite or dry run and 1 if the file could not be parsed, in which case nothing is modified.
 
-## What it catches
+## Ordering
 
-- The latest tag is mutable and breaks reproducible builds.
-- Build arguments declared before FROM are only visible to FROM lines.
-- A .dockerignore file controls what reaches the build context.
+Kept lines remain in their original relative order, positioned where their last use happened, so recent work still sits near the end.
 
-## Questions
+## Frequency report
 
-**Does it work in pipelines?**
-That is the main use. Check the exit code, or parse the ndjson.
+`--stats` prints the twenty most repeated commands before removal. It is a surprisingly useful list of candidates for aliases, and of habits such as checking the same service status forty times a day.
 
-**Why one file?**
-So it can be vendored into a repo and reviewed in a few minutes.
+## Merging machines
 
-**How big can inputs be?**
-Inputs are processed instruction by instruction, so size is bounded by disk, not memory.
+When merging, entries are interleaved by their recorded time, so the combined file reads as a single timeline. Files without timestamps are appended in the order given, placed before the current file so that local habits stay most recent. Machine specific paths are not rewritten.
 
+## Undo
 
-## Helping out
+`--restore` lists the backups with their entry counts and puts the chosen one back, after first saving the current file in the same way. Backups older than ninety days are mentioned but never deleted automatically.
 
-If it mis-reports something, attach the input; that is all I need.
+## Installing
 
-## Notes on Dockerfiles
-
-ADD auto-extracts local tar archives while COPY does not. Each RUN line creates a layer, so cleanup in a later line does not shrink the image. The latest tag is mutable and breaks reproducible builds. Build arguments declared before FROM are only visible to FROM lines. A .dockerignore file controls what reaches the build context. Shell-form CMD runs under /bin/sh -c and does not receive signals directly.
-
-## Sample output
-
-```
-nokic [note] instruction #1: ADD auto-extracts local tar archives while COPY does not
-nokic [repair] instruction #2: each RUN line creates a layer, so cleanup in a later line do
-nokic [repair] instruction #3: the latest tag is mutable and breaks reproducible builds
-nokic [repair] instruction #4: build arguments declared before FROM are only visible to FRO
-nokic [note] instruction #5: a .dockerignore file controls what reaches the build context
-nokic [note] instruction #6: shell-form CMD runs under /bin/sh -c and does not receive si
-nokic [repair] instruction #7: ADD auto-extracts local tar archives while COPY does not
-```
-
-## Tests
-
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
-
-## Choices made
-
-Strict by default, with flags to loosen. Output is ordered and reproducible. Flags only, no config file.
-
-## History
-
-- v0.1.0: initial tagged release.
+Copy the script anywhere on your path and, if you like, call it from your shell's logout file so that tidying happens without thought. Use `--quiet` there to keep the session exit silent. Nothing else in your shell setup changes.
